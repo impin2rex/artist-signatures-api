@@ -194,19 +194,29 @@ async function wikidataSignature(artist, ctx) {
   const claim = claims.find(c => c.rank === 'preferred' && c.mainsnak?.datavalue?.value)
     || claims.find(c => c.rank !== 'deprecated' && c.mainsnak?.datavalue?.value);
   const filename = claim?.mainsnak?.datavalue?.value;
-  return resolveCommonsFilename(filename, artist, ctx, entity.id);
+  // A vector twin of a raster file draws cleanly at any size and on any background.
+  const svgTwin = typeof filename === 'string' && !/\.svg$/i.test(filename)
+    ? filename.replace(/\.[a-z]+$/i, '.svg') : null;
+  return (svgTwin && await resolveCommonsFilename(svgTwin, artist, ctx, entity.id))
+    || resolveCommonsFilename(filename, artist, ctx, entity.id);
 }
 function strictCommonsFileName(title, artist) {
   if (!title?.startsWith('File:')) return false;
   const filename = title.slice(5);
   if (!validImage(filename)) return false;
-  const titleKey = normalized(artistFromFile(filename));
-  const artistKey = normalized(artist);
-  if (!artistKey || !titleKey.includes(artistKey)) return false;
-  if (!/(signature|autograph|sign[ea]ture)/i.test(filename)) return false;
+  if (!/(signature|autograph|sign[ea]ture|(^|[ _-])sig([ _.-]|$))/i.test(filename)) return false;
   if (/(photo|portrait|selfie|giving|signing|album|cover|record|booklet)/i.test(filename)) return false;
-  return true;
+  // What is left once the signature wording is gone must be the artist's name
+  // and nothing more: "Jagjit Singh Aurora, signature" is not Jagjit Singh, and
+  // "WikiEditor-Toolbar-signature-kk" is not KK.
+  const words = artistFromFile(filename).replace(/'s\b/gi, '').split(/[^\p{L}\p{N}]+/u)
+    .filter(w => w && !SIGNATURE_WORDS.has(w.toLowerCase()));
+  const artistKey = normalized(artist);
+  return !!artistKey && normalized(words.join('')) === artistKey;
 }
+const SIGNATURE_WORDS = new Set(['signature', 'signatures', 'signiture', 'signeture', 'sig', 'autograph',
+  'autographs', 'firma', 'unterschrift', 'handtekening', 'of', 'de', 'the', 'by', 'transparent',
+  'transparenet', 'black', 'white', 'svg', 'png', '1', '2', '3']);
 /** Fallback: only use an exact full-name signature or autograph filename.
  * Search titles are less trustworthy than explicit Wikidata P109: avoid fuzzy
  * matching or guessing the person from partial surnames.
